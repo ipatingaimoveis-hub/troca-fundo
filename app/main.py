@@ -117,7 +117,7 @@ def config():
 
 @app.get("/api/projetos")
 def list_projects():
-    keys = ("id", "name", "status", "progress", "message", "created")
+    keys = ("id", "name", "status", "progress", "message", "created", "version")
     return [{k: p[k] for k in keys} for p in store.all_projects()]
 
 
@@ -291,6 +291,8 @@ def apply_edits(project: dict, data: dict) -> dict:
             if f:
                 b.update(zoom=number(f.get("zoom"), 1, 3, 1), x=number(f.get("x"), 0, 1, .5),
                          y=number(f.get("y"), 0, 1, .5))
+    if str(data.get("name", "")).strip():
+        project["name"] = str(data["name"]).strip()[:80]
     if "caption" in data:
         project["caption"] = str(data["caption"])[:5000]
     return project
@@ -333,6 +335,11 @@ def model_frame(pid: str, t: float = 0):
 @app.get("/api/projetos/{pid}/arquivo/{kind}")
 def get_file(pid: str, kind: str, baixar: int = 0):
     get(pid)
+    if kind == "miniatura" and (store.pdir(pid) / "resultado.mp4").exists():
+        if not (store.pdir(pid) / "miniatura_resultado.jpg").exists():
+            worker.result_thumbnail(store.pdir(pid))     # vídeos criados antes desta versão
+        if (store.pdir(pid) / "miniatura_resultado.jpg").exists():
+            return FileResponse(store.pdir(pid) / "miniatura_resultado.jpg")
     names = {"resultado": "resultado.mp4", "modelo": "model.mp4", "miniatura": "miniatura.jpg"}
     if kind not in names or not (store.pdir(pid) / names[kind]).exists():
         raise HTTPException(404, "Arquivo não encontrado.")

@@ -35,3 +35,5 @@ details[open]{padding-bottom:14px}summary{padding:14px 0;cursor:pointer;font-wei
 #marcas{position:absolute;inset:0;pointer-events:none}
 #marcas div{position:absolute;border:2px dashed #ffd400;background:#ffd40022}
 details.sel{border-color:var(--accent)}
+.card.item{justify-content:space-between}.card.item a.item{flex:1;min-width:0}.card.item b{overflow-wrap:anywhere}
+.btn.baixar{width:auto;margin:0;padding:10px 14px}

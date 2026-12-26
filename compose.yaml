@@ -5,6 +5,7 @@ services:
     restart: unless-stopped
     ports: ["127.0.0.1:${APP_PORT:-8787}:8787"]   # só o próprio servidor enxerga
     volumes: ["./data:/data"]
+    environment: {TZ: "${FUSO:-<-03>3}"}     # horário de Brasília
     mem_limit: ${MEM_LIMIT:-2g}
     cpus: ${CPUS:-1}
     cpu_shares: 512          # os outros serviços da VPS têm prioridade

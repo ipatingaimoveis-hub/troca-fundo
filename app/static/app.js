@@ -70,6 +70,12 @@ const NOMES = {novo: "Rascunho", na_fila: "Na fila", processando: "Processando",
 
 async function telaInicial() {
   const lista = await api("projetos");
+  const prontos = lista.filter(p => p.status === "pronto"), andamento = lista.filter(p => p.status !== "pronto");
+  const data = p => new Date(p.created * 1000).toLocaleString("pt-BR", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"});
+  const item = p => `<div class="card item">
+      <a class="item" href="#/p/${p.id}"><img loading="lazy" src="/api/projetos/${p.id}/arquivo/miniatura?v=${p.version}" alt="" onerror="this.removeAttribute('src')">
+      <div><b>${esc(p.name)}</b><div class="muted">${data(p)} · ${NOMES[p.status] || p.status}${p.status === "processando" ? ` ${p.progress}%` : ""}</div></div></a>
+      ${p.status === "pronto" ? `<a class="btn baixar" href="/api/projetos/${p.id}/arquivo/resultado?baixar=1&v=${p.version}" download>Baixar</a>` : ""}</div>`;
   tela.innerHTML = `<div class="card">
       <label>Link do Reel</label><input id="url" type="url" inputmode="url" placeholder="https://www.instagram.com/reel/…">
       <label class="btn">Enviar vídeo novo<input id="files" type="file" accept="video/*,image/*" multiple></label>
@@ -77,11 +83,10 @@ async function telaInicial() {
       <label>Seu @ do Instagram (opcional)</label><input id="arroba" autocapitalize="off" autocorrect="off" placeholder="@seuperfil" value="${esc(localStorage.getItem("tf_arroba") || "")}">
       <label><input type="checkbox" id="usarArroba" style="width:auto"> Mostrar meu @ neste vídeo</label>
       <button class="primary" id="criar">Criar vídeo</button></div>
-    <h2>Meus projetos</h2>
-    ${lista.map(p => `<a class="card item" href="#/p/${p.id}">
-      <img src="/api/projetos/${p.id}/arquivo/miniatura" alt="" onerror="this.removeAttribute('src')">
-      <div><b>${esc(p.name)}</b><div class="muted">${NOMES[p.status] || p.status}${p.status === "processando" ? ` · ${p.progress}%` : ""}</div></div></a>`).join("")
-      || `<p class="muted">Nenhum projeto ainda.</p>`}`;
+    ${andamento.length ? `<h2>Em andamento</h2>${andamento.map(item).join("")}` : ""}
+    <h2>Meus vídeos</h2>
+    ${prontos.slice(0, 10).map(item).join("") || `<p class="muted">Nenhum vídeo pronto ainda.</p>`}
+    ${prontos.length > 10 ? `<details><summary>Ver os mais antigos (${prontos.length - 10})</summary>${prontos.slice(10).map(item).join("")}</details>` : ""}`;
   const files = $("#files");
   files.onchange = () => $("#escolhidos").textContent = files.files.length ? `${files.files.length} arquivo(s) escolhido(s).` : "Pode enviar agora ou depois.";
   $("#arroba").oninput = e => $("#usarArroba").checked = !!e.target.value.trim();
@@ -182,6 +187,14 @@ async function telaProjeto(id) {
   }
   tela.innerHTML = html;
   ligarComuns(p);
+  $("h2").insertAdjacentHTML("afterend", `<button class="link" id="renomear">Mudar o nome</button>`);
+  $("#renomear").onclick = guard(async () => {
+    const nome = prompt("Nome deste vídeo:", p.name);
+    if (!nome || !nome.trim()) return;
+    await api("projetos/" + p.id, {method: "PUT", json: {name: nome}});
+    rota();
+  });
+  if (ocupado) $("#renomear").remove();
   if ($("#copiarLink")) $("#copiarLink").onclick = async e => { await copiar(p.url); e.target.textContent = "Link copiado"; };
   if ($("#copiarLegenda")) $("#copiarLegenda").onclick = async e => {
     const t = $("#legenda").value;

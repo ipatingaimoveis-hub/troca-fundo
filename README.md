@@ -32,7 +32,8 @@ Se você reinstalar o outro site e o endereço parar, rode `./scripts/ligar-cadd
 5. **Ajustar** (opcional): corrigir, mover ou apagar textos, fonte, cor, tempo, música, enquadramento,
    logo, contato, seu **@ do Instagram** e **Manter faixa**.
    O @ também pode ser marcado já na tela principal, antes de criar o vídeo.
-6. **Duplicar** usa o mesmo modelo com outro vídeo. **Excluir** libera espaço.
+6. A tela inicial mostra os 10 últimos vídeos prontos, com botão **Baixar**. Dentro do vídeo, **Mudar o nome** ajuda a achar depois.
+7. **Duplicar** usa o mesmo modelo com outro vídeo. **Excluir** libera espaço.
 
 ## Limites conhecidos
 - Emojis, figurinhas e logos desenhados no modelo não são copiados. Use "Manter faixa" ou digite o emoji no texto.

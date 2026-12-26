@@ -29,6 +29,15 @@ def set_model(pid: str, source) -> None:
                "-vf", "scale=270:-2", str(folder / "miniatura.jpg")])
 
 
+def result_thumbnail(folder) -> None:
+    """Miniatura do vídeo pronto, para a lista da tela inicial."""
+    try:
+        media.run(["ffmpeg", "-v", "error", "-y", "-ss", "0.5", "-i", str(folder / "resultado.mp4"), "-frames:v", "1",
+                   "-vf", "scale=270:-2", str(folder / "miniatura_resultado.jpg")])
+    except media.MediaError:
+        log.warning("não consegui criar a miniatura")
+
+
 def process(pid: str) -> None:
     folder = store.pdir(pid)
     last = [0.0]
@@ -71,6 +80,7 @@ def process(pid: str) -> None:
         return
 
     render.render(folder, project, progress(55, 99))
+    result_thumbnail(folder)
     store.update(pid, status="pronto", progress=100, message="Vídeo pronto", version=project["version"] + 1)
 
 

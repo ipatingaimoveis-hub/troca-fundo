@@ -37,7 +37,7 @@ const [url, ex, out] = process.argv.slice(2);
   await page.click("#salvarLegenda");
   await page.click("text=Ajustar");
   await see("#previa[src^=blob]", 60000);
-  await page.click("#textos details >> nth=0 >> summary");
+  await page.click("#textos details:has(textarea) >> nth=0 >> summary");
   await page.fill("#textos details[open] textarea", "PROMOÇÃO DE INVERNO");
   await page.click("text=Logo e contato");
   await page.fill("#contato [data-k=text]", "(11) 99999-0000");

@@ -17,6 +17,8 @@ TEXTS = [
     {"text": "Lotes a partir de R$ 49 mil", "cx": 540, "cy": 760, "size": 66, "font": "poppins-extrabold",
      "color": "#ffffff", "stroke_color": "#000000", "stroke_w": 5, "start": 3.5, "end": 8.0,
      "anim": "slide", "dx": -120, "dy": 0, "anim_dur": 0.3},
+    {"text": "🔥", "cx": 930, "cy": 360, "size": 100, "start": 0.0, "end": 3.0},
+    {"text": "😍", "cx": 540, "cy": 960, "size": 130, "start": 3.5, "end": 6.5},
     {"text": "Chame no WhatsApp", "cx": 540, "cy": 1400, "size": 72, "font": "bebas", "color": "#ffe600",
      "stroke_color": "#000000", "stroke_w": 6, "start": 5.0, "end": 8.0},
 ]

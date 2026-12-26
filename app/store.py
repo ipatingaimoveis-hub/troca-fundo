@@ -72,7 +72,8 @@ def duplicate(pid: str) -> dict:
     src = load(pid)
     new = create(src["url"], (src["name"] + " (cópia)")[:80])
     for name in ("model.mp4", "audio.m4a", "miniatura.jpg", src["settings"].get("music"),
-                 (src["settings"].get("logo") or {}).get("file")):
+                 (src["settings"].get("logo") or {}).get("file"),
+                 *(f.name for f in pdir(pid).glob("figura-*.png"))):
         if name and (pdir(pid) / name).exists():
             shutil.copy(pdir(pid) / name, pdir(new["id"]) / name)
     status = "precisa_video" if src["analysis"] else "novo"

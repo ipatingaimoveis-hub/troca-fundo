@@ -223,6 +223,18 @@ def remove_background(pid: str, bid: str):
     return public(store.update(pid, backgrounds=[b for b in project["backgrounds"] if b["id"] != bid]))
 
 
+@app.post("/api/projetos/{pid}/reler")
+def read_again(pid: str):
+    """Lê o modelo de novo (os ajustes feitos nos textos são perdidos)."""
+    idle(pid)
+    if not (store.pdir(pid) / "model.mp4").exists():
+        raise HTTPException(409, "Este projeto ainda não tem o vídeo modelo.")
+    for old in store.pdir(pid).glob("figura-*.png"):
+        old.unlink()
+    store.update(pid, analysis=None)
+    return public(store.enqueue(pid))
+
+
 @app.post("/api/projetos/{pid}/criar")
 def create_video(pid: str):
     project = idle(pid)
@@ -244,7 +256,11 @@ def color(value, default):
 
 
 def clean_text(t: dict) -> dict:
+    img = str(t.get("img", ""))
+    figure = ({"type": "figura", "img": img}
+              if t.get("type") == "figura" and re.fullmatch(r"figura-[0-9a-f]{8}\.png", img) else {})
     return {
+        **figure,
         "id": str(t.get("id") or uuid.uuid4().hex[:8])[:16], "text": str(t.get("text", ""))[:400],
         "cx": number(t.get("cx"), 0, 1080, 540), "cy": number(t.get("cy"), 0, 1920, 960),
         "size": int(number(t.get("size"), 12, 250, 60)),
@@ -257,7 +273,8 @@ def clean_text(t: dict) -> dict:
         "anim": t.get("anim") if t.get("anim") in ("nenhuma", "fade", "slide", "pop") else "nenhuma",
         "anim_dur": number(t.get("anim_dur"), 0, 3, 0.3), "dx": number(t.get("dx"), -600, 600, 0),
         "dy": number(t.get("dy"), -600, 600, 0), "ignored": bool(t.get("ignored")),
-        "reason": str(t.get("reason", ""))[:80],
+        "reason": str(t.get("reason", ""))[:80], "box_ext_l": int(number(t.get("box_ext_l"), 0, 500, 0)),
+        "box_ext_r": int(number(t.get("box_ext_r"), 0, 500, 0)),
     }
 
 

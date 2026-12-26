@@ -36,7 +36,8 @@ Se você reinstalar o outro site e o endereço parar, rode `./scripts/ligar-cadd
 7. **Duplicar** usa o mesmo modelo com outro vídeo. **Excluir** libera espaço.
 
 ## Limites conhecidos
-- Emojis, figurinhas e logos desenhados no modelo não são copiados. Use "Manter faixa" ou digite o emoji no texto.
+- Emojis parados sobre o fundo em movimento são recortados do modelo. Figurinhas animadas, logos e emojis
+  sobre fundo parado podem não ser copiados: use "Manter faixa" ou digite o emoji no texto.
 - A leitura de texto pode errar em fontes muito enfeitadas ou fundos muito poluídos: confira antes de publicar.
 - Animações de entrada são aproximadas.
 - O áudio e a música do modelo pertencem a quem os criou. Publique só o que você tem direito de usar.

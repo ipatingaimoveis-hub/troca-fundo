@@ -115,7 +115,8 @@ def text_layer(t: dict) -> Layer | None:
     gap = int(size * 1.22)
     block_w = max(w for w, _ in inks)
     block_h = inks[0][1] + gap * (len(lines) - 1) if len(lines) > 1 else inks[0][1]
-    margin = max(stroke, pad_x, pad_y) + size
+    ext_l, ext_r = int(t.get("box_ext_l", 0)), int(t.get("box_ext_r", 0))   # espaço do emoji na tarja
+    margin = max(stroke, pad_x + max(ext_l, ext_r), pad_y) + size
     canvas = Image.new("RGBA", (block_w + 2 * margin, block_h + 2 * margin), (0, 0, 0, 0))
     mid = canvas.width / 2
     placed = []
@@ -127,7 +128,7 @@ def text_layer(t: dict) -> Layer | None:
         plate = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
         d = ImageDraw.Draw(plate)
         for *_, (x0, y0, x1, y1) in placed:
-            rect = [x0 - pad_x, y0 - pad_y, x1 + pad_x, y1 + pad_y]
+            rect = [x0 - pad_x - ext_l, y0 - pad_y, x1 + pad_x + ext_r, y1 + pad_y]
             radius = min(int(t.get("box_radius", 0)), (rect[3] - rect[1]) // 2)
             d.rounded_rectangle(rect, radius=radius, fill=rgb(t.get("box_color", "#000000"), box_alpha * 255))
         canvas.alpha_composite(plate)
@@ -139,6 +140,18 @@ def text_layer(t: dict) -> Layer | None:
     cx = min(max(cx, SAFE_LEFT + half_w), SAFE_RIGHT - half_w)
     cy = min(max(cy, SAFE_TOP + half_h), SAFE_BOTTOM - half_h)
     return Layer(canvas, cx, cy)
+
+
+def figure_layer(t: dict, folder: Path) -> Layer | None:
+    """Emoji recortado do modelo."""
+    path = folder / t["img"]
+    if not path.exists():
+        return None
+    img = Image.open(path).convert("RGBA")
+    height = max(16, int(t.get("size", img.height)))
+    img = img.resize((max(1, round(img.width * height / img.height)), height), Image.LANCZOS)
+    cx = min(max(float(t["cx"]), img.width / 2), W - img.width / 2)
+    return Layer(img, cx, float(t["cy"]))
 
 
 def animation(t, age):
@@ -236,9 +249,10 @@ class Scene:
         for t in texts:
             if t.get("ignored") or any(x <= t["cx"] <= x + w and y <= t["cy"] <= y + h for x, y, w, h in self.keep):
                 continue
-            layer = text_layer(t)
+            layer = figure_layer(t, project_dir) if t.get("type") == "figura" else text_layer(t)
             if layer:
                 self.items.append((t, layer))
+        self.items.sort(key=lambda pair: pair[0].get("type") == "figura")   # emojis por cima das tarjas
         self.fixed = []
         logo = settings.get("logo") or {}
         if logo.get("file") and (project_dir / logo["file"]).exists():

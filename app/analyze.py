@@ -2,13 +2,14 @@
 import difflib
 import re
 import uuid
+from pathlib import Path
 import cv2
 import numpy as np
 import pytesseract
 from PIL import Image, ImageDraw
 from rapidocr_onnxruntime import RapidOCR
 
-from . import fonts
+from . import fonts, stickers
 from .config import W, H, FPS
 from .media import model_frames
 
@@ -159,6 +160,42 @@ def color_dist(img, color):
     return np.sqrt(((img.astype(np.float32) - np.float32(color)) ** 2).sum(axis=-1))
 
 
+def drop_outliers(mask, region, text_h):
+    """Tira das pontas os pedaços de emoji que têm a mesma cor das letras.
+
+    Eles se denunciam pelo entorno: colorido, diferente do entorno do resto do texto.
+    """
+    cols = np.nonzero(mask.any(axis=0))[0]
+    if len(cols) < 2:
+        return mask
+    groups = np.split(cols, np.nonzero(np.diff(cols) > max(4, text_h * 0.15))[0] + 1)
+    if len(groups) < 2:
+        return mask
+
+    def ring_color(part):
+        m = part.astype(np.uint8)
+        ring = (cv2.dilate(m, np.ones((11, 11), np.uint8)) > 0) & (cv2.dilate(m, np.ones((5, 5), np.uint8)) == 0)
+        return np.median(region[ring], axis=0) if ring.any() else None
+
+    parts = []
+    for g in groups:
+        part = np.zeros_like(mask)
+        part[:, g[0]:g[-1] + 1] = mask[:, g[0]:g[-1] + 1]
+        parts.append(part)
+    main = max(parts, key=lambda p: p.sum())
+    base = ring_color(main)
+    for part in (parts[0], parts[-1]):
+        if part is main or part.sum() > 0.25 * mask.sum():
+            continue
+        color = ring_color(part)
+        if color is None or base is None:
+            continue
+        saturated = color.max() - color.min() > 100
+        if saturated and np.linalg.norm(color - base) > 90:
+            mask = mask & ~part
+    return mask
+
+
 def extract_style(track):
     """Separa o texto do fundo e mede cor, contorno e tarja."""
     crops, (X0, Y0) = sample_crops(track)
@@ -216,6 +253,7 @@ def extract_style(track):
             mask_small[comp == i] = False
     if mask_small.sum() < 60:
         return None
+    mask_small = drop_outliers(mask_small, region, text_h)
     mask = np.zeros(med.shape[:2], bool)
     mask[ry0:ry0 + mask_small.shape[0], rx0:rx0 + mask_small.shape[1]] = mask_small
     stability = float((std[mask] < 30).mean())
@@ -483,6 +521,58 @@ def drop_ghosts(items):
     return out
 
 
+def fit_plate(it, spans):
+    """Mede a tarja inteira: com emoji dentro dela, o texto não fica no meio."""
+    info = it["_info"]
+    X0, Y0 = info["origin"]
+    x0, y0, x1, _ = info["ink"]
+    row = color_dist(info["med"][max(0, y0 - 5)], [int(it["box_color"][i:i + 2], 16) for i in (1, 3, 5)]) < 40
+    for a, b in spans:          # o emoji em cima da tarja não interrompe a medida
+        row[a:b] = True
+    mid = (x0 + x1) // 2
+    if not row[mid]:
+        return
+    left = right = mid
+    while left > 0 and row[left - 1]:
+        left -= 1
+    while right < len(row) - 1 and row[right + 1]:
+        right += 1
+    gap_l, gap_r = x0 - left, right + 1 - x1
+    pad = max(4, min(gap_l, gap_r))
+    if left > 0 and right < len(row) - 1:
+        it.update(box_pad_x=int(pad), box_ext_l=int(max(0, gap_l - pad)), box_ext_r=int(max(0, gap_r - pad)))
+
+
+def remove_figures_from_texts(items, figures):
+    """Onde há um emoji ao lado do texto, lê o texto de novo sem os restos dele."""
+    for it in items:
+        info = it["_info"]
+        X0, Y0 = info["origin"]
+        mask, changed, beside, spans = info["mask"].copy(), False, False, []
+        for f in figures:
+            if f["end"] <= it["start"] or f["start"] >= it["end"] or abs(f["cy"] - it["cy"]) > it["_h"]:
+                continue
+            if abs(f["cx"] - it["cx"]) > it["_w"] / 2 + f["_w"] + it["_h"]:
+                continue
+            beside = True
+            x0, x1 = max(0, f["cx"] - f["_w"] // 2 - 8 - X0), max(0, f["cx"] + f["_w"] // 2 + 8 - X0)
+            changed |= bool(mask[:, x0:x1].any())
+            mask[:, x0:x1] = False
+            spans.append((x0, x1))
+        if changed and mask.sum() > 60:
+            ys, xs = np.nonzero(mask)
+            info["mask"], info["ink"] = mask, [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
+            x0, y0, x1, y1 = info["ink"]
+            text, _ = read_text(info)
+            if text:
+                it.update(text=text, _w=x1 - x0, _h=y1 - y0,
+                          cx=round(X0 + (x0 + x1) / 2), cy=round(Y0 + (y0 + y1) / 2))
+        if beside and it["box_alpha"]:
+            fit_plate(it, spans)
+        if beside:    # sinais soltos que sobraram na ponta
+            it["text"] = re.sub(r"^[^0-9A-Za-zÀ-ÿ(\"'#@$]{1,3}\s+|\s+[^0-9A-Za-zÀ-ÿ)!?.\"'%…:$]{1,3}$", "", it["text"])
+
+
 def unify_blocks(items):
     """Linhas do mesmo bloco usam a mesma fonte, tamanho e tempos."""
     blocks = []
@@ -568,8 +658,14 @@ def analyze(path, progress=lambda pct, msg: None) -> dict:
         it["size"] = size_for(it["text"], it["font"], it["_w"], it["_h"])
     refine(path, items, total, lambda i: progress(83 + 15 * i // total_est[0], "Acertando os tempos"))
     unify_blocks(items)
+    progress(98, "Procurando emojis")
+    figures = stickers.find(path, items, Path(path).parent, total)
+    remove_figures_from_texts([i for i in items if not i["ignored"]], figures)
+    unify_blocks(items)      # tamanhos e fontes com a leitura corrigida
+    for f in figures:
+        del f["_w"]
     for it in items:
         for k in [k for k in it if k.startswith("_")]:
             del it[k]
-    items.sort(key=lambda i: (i["start"], i["cy"]))
+    items = sorted(items + figures, key=lambda i: (i["start"], i["cy"]))
     return {"texts": items, "cuts": [round(c / FPS, 3) for c in cuts], "frames": total}

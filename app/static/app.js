@@ -217,7 +217,14 @@ async function telaAjustes(id) {
   let sel = null, marcando = false, previaTimer = null, pedido = 0, urlPrevia = null;
   const campo = (rotulo, k, attrs, v) => `<div><label>${rotulo}</label><input data-k="${k}" ${attrs} value="${esc(v)}"></div>`;
   const opc = (lista, v) => Object.entries(lista).map(([k, n]) => `<option value="${k}" ${k === v ? "selected" : ""}>${n}</option>`).join("");
-  const cartao = (t, i) => `<details data-i="${i}"><summary>${t.ignored ? "(ignorado) " : ""}${esc(t.text.slice(0, 40) || "Texto novo")}</summary>
+  const figura = (t, i) => `<details data-i="${i}"><summary>Emoji ${i + 1} (${t.start.toFixed(1)} s)</summary>
+    <label><input type="checkbox" data-k="ignored" style="width:auto" ${t.ignored ? "" : "checked"}> Mostrar no vídeo</label>
+    <p class="muted">Para mover, abra este item e toque na imagem acima.</p>
+    <div class="row">${campo("Início (s)", "start", 'type="number" step="0.1" min="0"', t.start)}${campo("Fim (s)", "end", 'type="number" step="0.1" min="0"', t.end)}</div>
+    <div class="row">${campo("Horizontal", "cx", 'type="number" step="10"', Math.round(t.cx))}${campo("Vertical", "cy", 'type="number" step="10"', Math.round(t.cy))}</div>
+    ${campo("Tamanho", "size", 'type="range" min="24" max="300"', t.size)}
+    <button class="danger" data-apagar="${i}">Apagar emoji</button></details>`;
+  const cartao = (t, i) => t.type === "figura" ? figura(t, i) : `<details data-i="${i}"><summary>${t.ignored ? "(ignorado) " : ""}${esc(t.text.slice(0, 40) || "Texto novo")}</summary>
     ${t.reason ? `<p class="muted">Ignorado porque ${esc(t.reason)}.</p>` : ""}
     <label>Texto</label><textarea data-k="text" rows="2">${esc(t.text)}</textarea>
     <label><input type="checkbox" data-k="ignored" style="width:auto" ${t.ignored ? "" : "checked"}> Mostrar no vídeo</label>
@@ -237,6 +244,8 @@ async function telaAjustes(id) {
       <input id="tempo" type="range" min="0" max="${(dur - 0.04).toFixed(2)}" step="0.05" value="0.5">
       <div class="row"><span class="muted" id="tlabel"></span><button class="link" id="vermodelo">Ver modelo</button></div></div>
     <h2>Textos</h2><div id="textos"></div><button id="novo">Adicionar texto</button>
+    <button id="reler">Ler o modelo de novo</button>
+    <p class="muted">Para colocar um emoji à mão, use o teclado de emojis dentro de um texto.</p>
     <h2>Outros ajustes</h2>
     <details><summary>Manter faixa do modelo</summary>
       <p class="muted">Use quando um texto ou logo não ficou bom: marque a área e ela será copiada do modelo.</p>
@@ -316,6 +325,10 @@ async function telaAjustes(id) {
       box_radius: 18, start: +t.toFixed(1), end: Math.min(dur, +(t + 3).toFixed(1)), anim: "nenhuma", anim_dur: 0.3, dx: 0, dy: 0});
     lista(); $(`#textos details[data-i="${texts.length - 1}"]`).open = true;
   };
+  $("#reler").onclick = guard(async () => {
+    if (!confirm("Ler o modelo de novo? Os ajustes feitos nos textos serão perdidos.")) return;
+    await api(`projetos/${id}/reler`, {method: "POST"}); location.hash = `#/p/${id}`;
+  });
   $("#tempo").oninput = () => previa(150);
   $("#vermodelo").onclick = e => { verModelo = !verModelo; e.target.textContent = verModelo ? "Ver meu vídeo" : "Ver modelo"; previa(0); };
 

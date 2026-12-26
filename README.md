@@ -1,0 +1,48 @@
+# Troca Fundo
+
+Envie o link de um Reel (modelo) e um vídeo novo; receba o vídeo pronto com os mesmos textos,
+tempos, posições e áudio, só com o fundo trocado.
+
+## 1. Criar o endereço (DNS) na Hostinger
+1. Entre no hPanel > **Domínios** > escolha o domínio > **DNS / Servidores de nomes**.
+2. Em **Gerenciar registros DNS**, adicione: Tipo **A**, Nome **video** (o subdomínio que quiser),
+   Aponta para **o IP da sua VPS** (aparece no painel da VPS), TTL padrão.
+3. Não apague nem edite os registros que já existem. Espere de 5 a 30 minutos.
+
+Se o domínio usa nameservers de outra empresa, o registro precisa ser criado lá.
+
+## 2. Instalar
+No terminal da VPS (hPanel > VPS > **Terminal do navegador**), dentro da pasta do projeto:
+
+    ./scripts/verificar.sh     # só lê, não altera nada
+    ./scripts/instalar.sh      # pede o endereço e cria sua senha
+
+A senha é digitada no próprio servidor e não aparece na tela.
+
+Se a VPS já tiver um **Caddy em Docker** atendendo outro site, o instalador entra nele em vez de abrir outro:
+mostra as linhas que vai acrescentar, pede confirmação, faz cópia de segurança e desfaz se der erro.
+Se você reinstalar o outro site e o endereço parar, rode `./scripts/ligar-caddy.sh`.
+
+## 3. Usar no celular
+1. Abra `https://seu-endereco` e entre. Dá para "Adicionar à tela de início".
+2. Cole o **link do Reel**, toque em **Enviar vídeo novo** (um ou mais vídeos/fotos) e em **Criar vídeo**.
+3. Se o Instagram bloquear o download: **Abrir SnapInsta**, baixe o MP4 e envie no campo que aparece.
+4. Pronto: **Baixar vídeo**, **Copiar legenda**. Pode fechar o celular enquanto processa
+   (mas espere o envio dos arquivos terminar).
+5. **Ajustar** (opcional): corrigir, mover ou apagar textos, fonte, cor, tempo, música, enquadramento,
+   logo, contato, seu **@ do Instagram** e **Manter faixa**.
+   O @ também pode ser marcado já na tela principal, antes de criar o vídeo.
+6. **Duplicar** usa o mesmo modelo com outro vídeo. **Excluir** libera espaço.
+
+## Limites conhecidos
+- Emojis, figurinhas e logos desenhados no modelo não são copiados. Use "Manter faixa" ou digite o emoji no texto.
+- A leitura de texto pode errar em fontes muito enfeitadas ou fundos muito poluídos: confira antes de publicar.
+- Animações de entrada são aproximadas.
+- O áudio e a música do modelo pertencem a quem os criou. Publique só o que você tem direito de usar.
+
+## Manutenção
+- `./scripts/atualizar.sh`: se o download do Reel parar de funcionar.
+- `./scripts/senha.sh`: trocar a senha.
+- `docker compose logs --tail 50 trocafundo`: ver erros.
+- Arquivos ficam em `data/`. Temporários com mais de 7 dias são apagados sozinhos.
+- Limites: 500 MB por arquivo, 1,5 GB por projeto, Reel de até 3 minutos.

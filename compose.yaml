@@ -1,0 +1,27 @@
+name: troca-fundo
+services:
+  trocafundo:
+    build: .
+    restart: unless-stopped
+    ports: ["127.0.0.1:${APP_PORT:-8787}:8787"]   # só o próprio servidor enxerga
+    volumes: ["./data:/data"]
+    mem_limit: ${MEM_LIMIT:-2g}
+    cpus: ${CPUS:-1}
+    cpu_shares: 512          # os outros serviços da VPS têm prioridade
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+  caddy:                     # HTTPS automático; só sobe se as portas 80/443 estiverem livres
+    profiles: ["https"]
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: {DOMINIO: "${DOMINIO:-localhost}"}
+    volumes: ["./deploy/Caddyfile:/etc/caddy/Caddyfile:ro", "caddy_data:/data", "caddy_config:/config"]
+    depends_on: [trocafundo]
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
+
+volumes:
+  caddy_data:
+  caddy_config:

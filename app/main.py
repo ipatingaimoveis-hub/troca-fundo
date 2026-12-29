@@ -12,7 +12,7 @@ from fastapi.staticfiles import StaticFiles
 from PIL import Image, ImageOps
 from pillow_heif import register_heif_opener
 
-from . import store, auth, worker, media, render, download, fonts
+from . import store, auth, worker, media, render, download, fonts, ia
 from .config import MAX_FILE_MB, MAX_PROJECT_MB, TMP
 
 logging.basicConfig(level=logging.INFO)
@@ -112,7 +112,23 @@ def public(p):
 
 @app.get("/api/config")
 def config():
-    return {"fontes": {k: v[0] for k, v in fonts.FONTS.items()}, "max_mb": MAX_FILE_MB}
+    return {"fontes": {k: v[0] for k, v in fonts.FONTS.items()}, "max_mb": MAX_FILE_MB, "ia": bool(ia.key())}
+
+
+@app.post("/api/ia")
+def set_ai(chave: str = Body("", embed=True)):
+    """Guarda (ou apaga, se vier vazia) a chave da IA. Ela nunca é devolvida."""
+    chave = chave.strip()
+    if not chave:
+        ia.remove_key()
+        return {"ia": bool(ia.key())}
+    if not re.fullmatch(r"sk-ant-[A-Za-z0-9_-]{20,300}", chave):
+        raise HTTPException(400, "Essa chave não parece certa. Ela começa com sk-ant- . Copie de novo, inteira.")
+    try:
+        ia.save_key(chave)
+    except ia.IAError as exc:
+        raise HTTPException(400, str(exc))
+    return {"ia": True}
 
 
 @app.get("/api/projetos")

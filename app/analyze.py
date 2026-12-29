@@ -9,13 +9,14 @@ import pytesseract
 from PIL import Image, ImageDraw
 from rapidocr_onnxruntime import RapidOCR
 
-from . import fonts, stickers
+from . import fonts, ia, stickers
 from .config import W, H, FPS
 from .media import model_frames
 
 STEP = 6                 # amostra para detectar textos a cada 0,2 s
 DET_SCALE = 2 / 3        # detecção em 720x1280
 PAD = 18
+EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]+")
 
 _engine = None
 
@@ -482,6 +483,95 @@ def entry_animation(j, start):
     return {"anim": "fade", "anim_dur": dur, "start": first_idx}
 
 
+def new_item(t, info, text, conf, reason):
+    x0, y0, x1, y1 = info["ink"]
+    X0, Y0 = info["origin"]
+    return {
+        "id": uuid.uuid4().hex[:8], "text": text,
+        "cx": round(X0 + (x0 + x1) / 2), "cy": round(Y0 + (y0 + y1) / 2),
+        "anim": "nenhuma", "anim_dur": 0.3, "dx": 0, "dy": 0,
+        "ignored": bool(reason), "reason": reason, **info["style"],
+        "_w": x1 - x0, "_h": y1 - y0, "_info": info, "_conf": conf,
+        "_first": t["first"], "_last": t["last"], "_n": len(t["samples"]),
+        "_rect": (X0 + x0, Y0 + y0, X0 + x1, Y0 + y1),
+    }
+
+
+def strip_emoji(text):
+    return EMOJI.sub("", text).strip() or text
+
+
+def follow(path, box, ref, total):
+    """Trilha de um texto que só a IA viu: os quadros em que ele continua no mesmo lugar."""
+    seen, reference = {}, None
+    for idx, frame in enumerate(model_frames(path)):
+        if idx == ref:
+            reference = edges(crop(frame, box))
+        if idx % STEP == 0 or idx == ref:
+            ok, jpg = cv2.imencode(".jpg", crop(frame, box, 90)[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
+            seen[idx] = (edges(crop(frame, box)), jpg)
+    if reference is None:
+        return None
+    near = np.ones((5, 5), np.uint8)
+    base = reference > 0
+    def present(idx):
+        return base.any() and float((base & (cv2.dilate(seen[idx][0], near) > 0)).sum()) / base.sum() > 0.5
+    keys = sorted(seen)
+    lo = hi = keys.index(ref)
+    while lo > 0 and present(keys[lo - 1]):
+        lo -= 1
+    while hi < len(keys) - 1 and present(keys[hi + 1]):
+        hi += 1
+    samples = [{"idx": i, "box": box, "angle": 0.0, "jpg": seen[i][1]} for i in keys[lo:hi + 1]]
+    return {"box": box, "first": keys[lo], "last": keys[hi], "samples": samples}
+
+
+def apply_ai(path, items, answer, total):
+    """Aplica o que a IA leu: palavras, fonte, o que é cenário e o que tinha ficado de fora."""
+    frames = answer["frames"]
+    for a in answer["itens"]:
+        if not 0 <= a["numero"] < len(items):
+            continue
+        it = items[a["numero"]]
+        if not any(it["_first"] <= f <= it["_last"] + 5 for f in frames):
+            continue                       # a IA não viu esse momento: fica a leitura local
+        text = a["texto"].strip()
+        if a["e_texto_do_video"] and text:
+            it.update(text=text, ignored=False, reason="", _font=a["fonte"], _ia=True, _conf=100)
+        else:
+            it.update(ignored=True, reason="a IA viu que não é texto do vídeo")
+    for m in answer["faltando"][:30]:
+        box = (max(0, round(m["x0"] * ia.SCALE)), max(0, round(m["y0"] * ia.SCALE)),
+               min(W, round(m["x1"] * ia.SCALE)), min(H, round(m["y1"] * ia.SCALE)))
+        text = m["texto"].strip()
+        if not text or not 0 <= m["quadro"] < len(frames) or box[2] - box[0] < 20 or box[3] - box[1] < 18:
+            continue
+        if any(not i["ignored"] and iou(i["_rect"], box) > 0.3
+               and i["_first"] - STEP <= frames[m["quadro"]] <= i["_last"] + STEP for i in items):
+            continue                       # já estava na lista
+        track = follow(path, box, frames[m["quadro"]], total)
+        info = extract_style(track) if track else None
+        if info is None:
+            continue
+        item = new_item(track, info, text, 100, "")
+        item.update(_font=m["fonte"], _ia=True)
+        x0, y0, x1, y1 = info["ink"]
+        if x1 - x0 > 1.3 * (box[2] - box[0]) or y1 - y0 > 1.5 * (box[3] - box[1]):
+            # o recorte automático pegou fundo junto: vale a caixa e as cores que a IA viu
+            item.update(cx=(box[0] + box[2]) // 2, cy=(box[1] + box[3]) // 2,
+                        _w=box[2] - box[0], _h=box[3] - box[1], _rect=box)
+        hex_ok = lambda c: bool(re.fullmatch(r"#[0-9a-fA-F]{6}", c))
+        if item["_rect"] == box:
+            item.update(color=m["cor"] if hex_ok(m["cor"]) else "#ffffff",
+                        stroke_w=5 if m["tem_contorno"] else 0, box_alpha=1.0 if m["tem_tarja"] else 0.0,
+                        box_pad_x=20, box_pad_y=14, box_radius=16)
+            for field, value in (("stroke_color", m["cor_contorno"]), ("box_color", m["cor_tarja"])):
+                if hex_ok(value):
+                    item[field] = value
+        items.append(item)
+    return items
+
+
 def similar_text(a, b):
     norm = lambda s: re.sub(r"\W", "", s.lower())
     return difflib.SequenceMatcher(None, norm(a), norm(b)).ratio()
@@ -563,13 +653,13 @@ def remove_figures_from_texts(items, figures):
             ys, xs = np.nonzero(mask)
             info["mask"], info["ink"] = mask, [int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1]
             x0, y0, x1, y1 = info["ink"]
-            text, _ = read_text(info)
+            text = it["text"] if it.get("_ia") else read_text(info)[0]
             if text:
                 it.update(text=text, _w=x1 - x0, _h=y1 - y0,
                           cx=round(X0 + (x0 + x1) / 2), cy=round(Y0 + (y0 + y1) / 2))
         if beside and it["box_alpha"]:
             fit_plate(it, spans)
-        if beside:    # sinais soltos que sobraram na ponta
+        if beside and not it.get("_ia"):    # sinais soltos que sobraram na ponta
             it["text"] = re.sub(r"^[^0-9A-Za-zÀ-ÿ(\"'#@$]{1,3}\s+|\s+[^0-9A-Za-zÀ-ÿ)!?.\"'%…:$]{1,3}$", "", it["text"])
 
 
@@ -592,7 +682,7 @@ def unify_blocks(items):
             for k, v in it["_scores"].items():
                 votes[k] = votes.get(k, 0) + v * len(it["text"])
         key = max(votes, key=votes.get) if votes else fonts.DEFAULT_FONT
-        sizes = [size_for(i["text"], key, i["_w"], i["_h"]) for i in b]
+        sizes = [size_for(strip_emoji(i["text"]), key, i["_w"], i["_h"]) for i in b]
         size = int(np.median(sizes))
         for it, s in zip(b, sizes):
             it["font"] = key
@@ -640,32 +730,40 @@ def analyze(path, progress=lambda pct, msg: None) -> dict:
             reason = "é só um caractere solto"
         elif len(t["samples"]) < 2 and conf < 70:
             reason = "apareceu rápido demais"
-        items.append({
-            "id": uuid.uuid4().hex[:8], "text": text,
-            "cx": round(X0 + (x0 + x1) / 2), "cy": round(Y0 + (y0 + y1) / 2),
-            "anim": "nenhuma", "anim_dur": 0.3, "dx": 0, "dy": 0,
-            "ignored": bool(reason), "reason": reason, **info["style"],
-            "_w": x1 - x0, "_h": y1 - y0, "_info": info, "_conf": conf,
-            "_first": t["first"], "_last": t["last"], "_n": len(t["samples"]),
-            "_rect": (X0 + x0, Y0 + y0, X0 + x1, Y0 + y1),
-        })
+        items.append(new_item(t, info, text, conf, reason))
     items = drop_ghosts(merge_duplicates(items))
+    notice, used_ai = "", False
+    if ia.key():
+        progress(72, "A IA está lendo os textos")
+        try:
+            items = apply_ai(path, items, ia.review(path, items, total), total)
+            used_ai = True
+        except ia.IAError as exc:
+            notice = f"Usei a leitura simples porque {exc}."
     for n, it in enumerate(items):
         progress(75 + 8 * n // max(1, len(items)), "Escolhendo as fontes")
         x0, y0, x1, y1 = it["_info"]["ink"]
-        it["_scores"] = match_font(it["text"], it["_info"]["mask"][y0:y1, x0:x1])
+        plain = strip_emoji(it["text"])
+        it["_scores"] = ({it["_font"]: 1.0} if it.get("_font")     # a escolha da IA vale
+                         else match_font(plain, it["_info"]["mask"][y0:y1, x0:x1]))
         it["font"] = max(it["_scores"], key=it["_scores"].get) if it["_scores"] else fonts.DEFAULT_FONT
-        it["size"] = size_for(it["text"], it["font"], it["_w"], it["_h"])
+        it["size"] = size_for(plain, it["font"], it["_w"], it["_h"])
     refine(path, items, total, lambda i: progress(83 + 15 * i // total_est[0], "Acertando os tempos"))
     unify_blocks(items)
     progress(98, "Procurando emojis")
     figures = stickers.find(path, items, Path(path).parent, total)
     remove_figures_from_texts([i for i in items if not i["ignored"]], figures)
     unify_blocks(items)      # tamanhos e fontes com a leitura corrigida
+    for it in items:
+        # o emoji copiado como imagem sai do texto; o que não foi copiado continua escrito
+        if any(f["start"] < it["end"] and f["end"] > it["start"] and abs(f["cy"] - it["cy"]) < it["_h"]
+               and abs(f["cx"] - it["cx"]) < it["_w"] / 2 + f["_w"] + it["_h"] for f in figures):
+            it["text"] = strip_emoji(it["text"])
     for f in figures:
         del f["_w"]
     for it in items:
         for k in [k for k in it if k.startswith("_")]:
             del it[k]
     items = sorted(items + figures, key=lambda i: (i["start"], i["cy"]))
-    return {"texts": items, "cuts": [round(c / FPS, 3) for c in cuts], "frames": total}
+    return {"texts": items, "cuts": [round(c / FPS, 3) for c in cuts], "frames": total,
+            "ia": used_ai, "aviso": notice}

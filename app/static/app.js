@@ -83,10 +83,24 @@ async function telaInicial() {
       <label>Seu @ do Instagram (opcional)</label><input id="arroba" autocapitalize="off" autocorrect="off" placeholder="@seuperfil" value="${esc(localStorage.getItem("tf_arroba") || "")}">
       <label><input type="checkbox" id="usarArroba" style="width:auto"> Mostrar meu @ neste vídeo</label>
       <button class="primary" id="criar">Criar vídeo</button></div>
+    <details id="iaBox" class="card"><summary>Leitura com IA: ${cfg.ia ? "ligada ✅" : "desligada"}</summary>
+      <p class="muted">A IA lê os textos em português e escolhe a fonte mais parecida. É paga por uso, na sua conta da Anthropic (platform.claude.com). Imagens do modelo são enviadas para ela.</p>
+      <input id="chave" type="password" autocomplete="off" placeholder="Cole a chave (sk-ant-…)">
+      <button id="salvarChave">Salvar chave</button>${cfg.ia ? `<button id="tirarChave" class="link">Desligar a IA</button>` : ""}</details>
     ${andamento.length ? `<h2>Em andamento</h2>${andamento.map(item).join("")}` : ""}
     <h2>Meus vídeos</h2>
     ${prontos.slice(0, 10).map(item).join("") || `<p class="muted">Nenhum vídeo pronto ainda.</p>`}
     ${prontos.length > 10 ? `<details><summary>Ver os mais antigos (${prontos.length - 10})</summary>${prontos.slice(10).map(item).join("")}</details>` : ""}`;
+  $("#salvarChave").onclick = guard(async e => {
+    const chave = $("#chave").value.trim();
+    if (!chave) return erro("Cole a chave primeiro.");
+    e.target.disabled = true;
+    try { await api("ia", {method: "POST", json: {chave}}); rota(); } finally { e.target.disabled = false; }
+  });
+  if ($("#tirarChave")) $("#tirarChave").onclick = guard(async () => {
+    if (!confirm("Desligar a leitura com IA e apagar a chave deste servidor?")) return;
+    await api("ia", {method: "POST", json: {chave: ""}}); rota();
+  });
   const files = $("#files");
   files.onchange = () => $("#escolhidos").textContent = files.files.length ? `${files.files.length} arquivo(s) escolhido(s).` : "Pode enviar agora ou depois.";
   $("#arroba").oninput = e => $("#usarArroba").checked = !!e.target.value.trim();
@@ -108,7 +122,7 @@ async function telaInicial() {
     }
   });
   if (lista.some(p => ["na_fila", "processando"].includes(p.status)) )
-    timer = setTimeout(() => { if (!$("#url").value && !files.files.length) rota(); }, 5000);
+    timer = setTimeout(() => { if (!$("#url").value && !files.files.length && !$("#iaBox").open) rota(); }, 5000);
 }
 
 function blocoFundos(p) {
@@ -167,6 +181,9 @@ async function telaProjeto(id) {
       <a class="btn" href="https://snapinsta.to/pt27" target="_blank" rel="noopener noreferrer">Abrir SnapInsta</a>
       <label class="btn primary">Enviar MP4 baixado<input data-up="modelo" type="file" accept="video/mp4,video/*"></label></div>`;
   }
+  if (!ocupado && p.analysis?.aviso) html += `<div class="card"><b>${esc(p.analysis.aviso)}</b>
+      <p class="muted">Depois de resolver, toque em Ajustar e em "Ler o modelo de novo".</p></div>`;
+  else if (p.status === "pronto" && p.analysis?.ia) html += `<p class="muted">Textos lidos com IA.</p>`;
   if (p.status === "pronto" && p.has_result) {
     html += `<div class="videos">
         <div><video src="${arq("resultado")}" controls playsinline preload="metadata"></video><p class="muted">Seu vídeo</p></div>

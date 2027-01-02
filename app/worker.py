@@ -70,6 +70,10 @@ def process(pid: str) -> None:
             store.update(pid, caption=caption)
 
     project = store.load(pid)
+    if project.get("only_download"):
+        store.update(pid, status="baixado", progress=100, message="Vídeo baixado, sem trocar o fundo")
+        return
+
     if not project["analysis"]:
         result = analyze.analyze(folder / "model.mp4", progress(5, 55))
         project = store.update(pid, analysis=result)

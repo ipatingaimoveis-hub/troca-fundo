@@ -66,23 +66,25 @@ function telaLogin() {
 }
 
 const NOMES = {novo: "Rascunho", na_fila: "Na fila", processando: "Processando", precisa_mp4: "Falta o MP4 do modelo",
-  precisa_video: "Aguardando vídeo novo", pronto: "Pronto", erro: "Erro"};
+  precisa_video: "Aguardando vídeo novo", pronto: "Pronto", erro: "Erro", baixado: "Baixado (original)"};
 
 async function telaInicial() {
   const lista = await api("projetos");
-  const prontos = lista.filter(p => p.status === "pronto"), andamento = lista.filter(p => p.status !== "pronto");
+  const feito = p => ["pronto", "baixado"].includes(p.status);
+  const prontos = lista.filter(feito), andamento = lista.filter(p => !feito(p));
   const data = p => new Date(p.created * 1000).toLocaleString("pt-BR", {day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit"});
   const item = p => `<div class="card item">
       <a class="item" href="#/p/${p.id}"><img loading="lazy" src="/api/projetos/${p.id}/arquivo/miniatura?v=${p.version}" alt="" onerror="this.removeAttribute('src')">
       <div><b>${esc(p.name)}</b><div class="muted">${data(p)} · ${NOMES[p.status] || p.status}${p.status === "processando" ? ` ${p.progress}%` : ""}</div></div></a>
-      ${p.status === "pronto" ? `<a class="btn baixar" href="/api/projetos/${p.id}/arquivo/resultado?baixar=1&v=${p.version}" download>Baixar</a>` : ""}</div>`;
+      ${feito(p) ? `<a class="btn baixar" href="/api/projetos/${p.id}/arquivo/${p.status === "pronto" ? "resultado" : "modelo"}?baixar=1&v=${p.version}" download>Baixar</a>` : ""}</div>`;
   tela.innerHTML = `<div class="card">
       <label>Link do Reel</label><input id="url" type="url" inputmode="url" placeholder="https://www.instagram.com/reel/…">
       <label class="btn">Enviar vídeo novo<input id="files" type="file" accept="video/*,image/*" multiple></label>
       <p class="muted" id="escolhidos">Pode enviar agora ou depois.</p>
       <label>Seu @ do Instagram (opcional)</label><input id="arroba" autocapitalize="off" autocorrect="off" placeholder="@seuperfil" value="${esc(localStorage.getItem("tf_arroba") || "")}">
       <label><input type="checkbox" id="usarArroba" style="width:auto"> Mostrar meu @ neste vídeo</label>
-      <button class="primary" id="criar">Criar vídeo</button></div>
+      <button class="primary" id="criar">Criar vídeo</button>
+      <button id="soBaixar">Só baixar o vídeo (sem trocar o fundo)</button></div>
     <details id="iaBox" class="card"><summary>Leitura com IA: ${cfg.ia ? "ligada ✅" : "desligada"}</summary>
       <p class="muted">A IA lê os textos em português e escolhe a fonte mais parecida. É paga por uso, na sua conta da Anthropic (platform.claude.com). Imagens do modelo são enviadas para ela.</p>
       <input id="chave" type="password" autocomplete="off" placeholder="Cole a chave (sk-ant-…)">
@@ -104,6 +106,16 @@ async function telaInicial() {
   const files = $("#files");
   files.onchange = () => $("#escolhidos").textContent = files.files.length ? `${files.files.length} arquivo(s) escolhido(s).` : "Pode enviar agora ou depois.";
   $("#arroba").oninput = e => $("#usarArroba").checked = !!e.target.value.trim();
+  $("#soBaixar").onclick = guard(async e => {
+    const url = $("#url").value.trim();
+    if (!url) return erro("Cole o link do Reel primeiro.");
+    e.target.disabled = true;
+    try {
+      const p = await api("projetos", {method: "POST", json: {url, so_baixar: true}});
+      await api(`projetos/${p.id}/criar`, {method: "POST"});
+      location.hash = `#/p/${p.id}`;
+    } finally { e.target.disabled = false; }
+  });
   $("#criar").onclick = guard(async e => {
     const url = $("#url").value.trim();
     if (!url && !confirm("Sem o link, você terá que enviar o MP4 do modelo. Continuar?")) return;
@@ -172,7 +184,7 @@ async function telaProjeto(id) {
   if (ocupado) {
     html += `<div class="card"><b>${esc(p.message)}</b><div class="bar"><i style="width:${p.progress}%"></i></div>
       <p class="muted">${p.progress}% · Pode fechar o celular, o trabalho continua no servidor.</p></div>`;
-  } else if (p.status !== "pronto") {
+  } else if (!["pronto", "baixado"].includes(p.status)) {
     html += `<div class="card"><b>${esc(p.message || "Projeto salvo")}</b></div>`;
   }
   if (p.status === "precisa_mp4") {
@@ -184,6 +196,10 @@ async function telaProjeto(id) {
   if (!ocupado && p.analysis?.aviso) html += `<div class="card"><b>${esc(p.analysis.aviso)}</b>
       <p class="muted">Depois de resolver, toque em Ajustar e em "Ler o modelo de novo".</p></div>`;
   else if (p.status === "pronto" && p.analysis?.ia) html += `<p class="muted">Textos lidos com IA.</p>`;
+  if (p.status === "baixado") html += `<div class="videos"><div><video src="${arq("modelo")}" controls playsinline preload="metadata"></video>
+      <p class="muted">Vídeo original</p></div></div>
+    <a class="btn primary" href="${arq("modelo")}&baixar=1" download>Baixar vídeo</a>
+    <button id="copiarLegenda">Copiar legenda</button><button id="trocar">Quero trocar o fundo deste vídeo</button>`;
   if (p.status === "pronto" && p.has_result) {
     html += `<div class="videos">
         <div><video src="${arq("resultado")}" controls playsinline preload="metadata"></video><p class="muted">Seu vídeo</p></div>
@@ -196,7 +212,9 @@ async function telaProjeto(id) {
     if (p.has_model) html += `<div class="card" style="margin-top:12px"><label>Legenda da publicação</label>
       <textarea id="legenda" rows="4" placeholder="Se a legenda não veio, cole aqui.">${esc(p.caption)}</textarea>
       <button id="salvarLegenda">Salvar legenda</button></div>`;
-    if (p.status !== "pronto") {
+    if (p.has_model && p.status !== "baixado")
+      html += `<a class="btn" href="${arq("modelo")}&baixar=1" download>Baixar o original (sem trocar o fundo)</a>`;
+    if (!["pronto", "baixado"].includes(p.status)) {
       html += `<div class="card">${blocoFundos(p)}<button class="primary" data-criar>${p.status === "erro" ? "Tentar de novo" : "Criar vídeo"}</button></div>`;
     }
     html += `<p class="muted" id="envio"></p><div class="row">
@@ -212,6 +230,10 @@ async function telaProjeto(id) {
     rota();
   });
   if (ocupado) $("#renomear").remove();
+  if ($("#trocar")) $("#trocar").onclick = guard(async () => {
+    await api("projetos/" + p.id, {method: "PUT", json: {only_download: false}});
+    rota();
+  });
   if ($("#copiarLink")) $("#copiarLink").onclick = async e => { await copiar(p.url); e.target.textContent = "Link copiado"; };
   if ($("#copiarLegenda")) $("#copiarLegenda").onclick = async e => {
     const t = $("#legenda").value;

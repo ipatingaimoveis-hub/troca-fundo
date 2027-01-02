@@ -16,6 +16,7 @@ from .media import model_frames
 STEP = 6                 # amostra para detectar textos a cada 0,2 s
 DET_SCALE = 2 / 3        # detecção em 720x1280
 PAD = 18
+HANDLE = re.compile(r"[@©®]\s?[\w.]{3,}|\b[A-Za-z0-9]+_[A-Za-z0-9_.]+")
 EMOJI = re.compile("[\U0001F000-\U0001FAFF\u2600-\u27BF\u2B00-\u2BFF\uFE0F\u200D]+")
 
 _engine = None
@@ -70,6 +71,24 @@ def persistence(prev_edges, frame, box):
     return float(((prev_edges > 0) & (cur > 0)).sum()) / n if n else 0.0
 
 
+def same_content(prev, cur):
+    """O desenho na tela continua o mesmo? (distingue a mesma palavra de uma palavra nova)"""
+    gray = lambda x: cv2.GaussianBlur(cv2.cvtColor(x, cv2.COLOR_RGB2GRAY), (3, 3), 0).astype(np.int16)
+    near = np.ones((3, 3), np.uint8)
+    mask = (cv2.dilate(edges(prev), near) > 0) | (cv2.dilate(edges(cur), near) > 0)
+    return float((np.abs(gray(prev) - gray(cur))[mask] < 45).mean()) if mask.any() else 1.0
+
+
+def replaced(track, frame, box):
+    """Outra palavra surgiu no mesmo lugar (legenda que troca palavra por palavra)."""
+    old = track["seen"]
+    # a altura da caixa varia com as letras (g, ç, Á), por isso a folga maior na vertical
+    still = ((abs(box[0] + box[2] - old[0] - old[2]) <= 16 or abs(box[0] - old[0]) <= 6)
+             and abs(box[1] + box[3] - old[1] - old[3]) <= 48)
+    cur = crop(frame, track["ref_box"], 4)
+    return still and same_content(track["ref"], cur) < 0.65
+
+
 def detect_cuts(diffs, total):
     """diffs[i] = (diferença de histograma, diferença de pixels) entre os quadros i-1 e i."""
     cuts, last = [], 0
@@ -113,7 +132,8 @@ def build_tracks(path, progress):
                     continue
                 p = persistence(t["edges"], frame, t["box"])
                 if p > 0.45 and o * p > score and abs((box[3] - box[1]) - (t["box"][3] - t["box"][1])) < 0.5 * (box[3] - box[1]):
-                    best, score = t, o * p
+                    if not replaced(t, frame, box):
+                        best, score = t, o * p
             if best is None:
                 best = {"box": box, "first": idx, "samples": []}
                 tracks.append(best)
@@ -121,6 +141,7 @@ def build_tracks(path, progress):
                 best["box"] = box
             best["last"] = idx
             best["edges"] = edges(crop(frame, best["box"]))
+            best.update(seen=box, ref_box=best["box"], ref=crop(frame, best["box"], 4).copy())
             ok, jpg = cv2.imencode(".jpg", crop(frame, box, 90)[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
             best["samples"].append({"idx": idx, "box": box, "angle": angle, "jpg": jpg})
         if idx % 30 == 0:
@@ -392,7 +413,7 @@ def refine(path, items, total, progress):
         if tmpl.shape[:2] != m8.shape or ax < 0 or ay < 0 or ax + m8.shape[1] > W or ay + m8.shape[0] > H:
             tmpl = None
         jobs.append({"it": it, "mask": m8 > 0, "around": around, "tmpl": tmpl, "at": (ax, ay),
-                     "lo": max(0, it["_first"] - 36), "hi": min(total - 1, it["_last"] + 18),
+                     "lo": max(0, it["_first"] - 36, it["_lo"]), "hi": min(total - 1, it["_last"] + 18, it["_hi"]),
                      "present": {}, "anim": []})
     for idx, frame in enumerate(model_frames(path)):
         if idx % 60 == 0:
@@ -408,7 +429,9 @@ def refine(path, items, total, progress):
             p_out = float(d[j["around"]].mean()) if j["around"].any() else 0.0
             delta = np.abs(cur.astype(np.int16) - j["tmpl"]).mean(axis=-1)
             diff = float(delta[j["mask"] | j["around"]].mean())
-            j["present"][idx] = (p_in > 0.62 and p_in - p_out > 0.2) or diff < 26
+            # onde uma palavra troca por outra da mesma cor, a cor sozinha precisa cobrir quase tudo
+            need = 0.85 if j["it"]["_lo"] or j["it"]["_hi"] < total else 0.62
+            j["present"][idx] = (p_in > need and p_in - p_out > 0.2) or diff < 26
             # guarda quadros próximos da entrada para analisar a animação
             if j["it"]["_first"] - 36 <= idx <= j["it"]["_first"] + 12:
                 big = frame[max(0, ay - 140):ay + h + 140, max(0, ax - 140):ax + w + 140]
@@ -435,7 +458,8 @@ def refine(path, items, total, progress):
                     break
         else:
             start, end = first, last + STEP - 1
-        anim = entry_animation(j, start) if j["tmpl"] is not None else None
+        # palavra que entrou no lugar de outra: o que havia antes era a outra, não uma animação
+        anim = entry_animation(j, start) if j["tmpl"] is not None and not it["_lo"] else None
         if anim:
             start = anim.pop("start")
             it.update(anim)
@@ -493,6 +517,7 @@ def new_item(t, info, text, conf, reason):
         "ignored": bool(reason), "reason": reason, **info["style"],
         "_w": x1 - x0, "_h": y1 - y0, "_info": info, "_conf": conf,
         "_first": t["first"], "_last": t["last"], "_n": len(t["samples"]),
+        "_lo": 0, "_hi": 10 ** 9,
         "_rect": (X0 + x0, Y0 + y0, X0 + x1, Y0 + y1),
     }
 
@@ -503,10 +528,13 @@ def strip_emoji(text):
 
 def follow(path, box, ref, total):
     """Trilha de um texto que só a IA viu: os quadros em que ele continua no mesmo lugar."""
-    seen, reference = {}, None
+    seen, reference, picture = {}, None, None
+    left, top = min(90, box[0]), min(90, box[1])          # margem que sobra no recorte salvo
+    inner = lambda img: img[max(0, top - PAD):top + box[3] - box[1] + PAD, max(0, left - PAD):left + box[2] - box[0] + PAD]
     for idx, frame in enumerate(model_frames(path)):
         if idx == ref:
             reference = edges(crop(frame, box))
+            picture = inner(crop(frame, box, 90)).copy()
         if idx % STEP == 0 or idx == ref:
             ok, jpg = cv2.imencode(".jpg", crop(frame, box, 90)[:, :, ::-1], [cv2.IMWRITE_JPEG_QUALITY, 95])
             seen[idx] = (edges(crop(frame, box)), jpg)
@@ -515,7 +543,10 @@ def follow(path, box, ref, total):
     near = np.ones((5, 5), np.uint8)
     base = reference > 0
     def present(idx):
-        return base.any() and float((base & (cv2.dilate(seen[idx][0], near) > 0)).sum()) / base.sum() > 0.5
+        if not base.any() or float((base & (cv2.dilate(seen[idx][0], near) > 0)).sum()) / base.sum() <= 0.5:
+            return False
+        cur = cv2.imdecode(seen[idx][1], cv2.IMREAD_COLOR)[:, :, ::-1]
+        return same_content(picture, inner(cur)) >= 0.65
     keys = sorted(seen)
     lo = hi = keys.index(ref)
     while lo > 0 and present(keys[lo - 1]):
@@ -529,25 +560,26 @@ def follow(path, box, ref, total):
 def apply_ai(path, items, answer, total):
     """Aplica o que a IA leu: palavras, fonte, o que é cenário e o que tinha ficado de fora."""
     frames = answer["frames"]
+    for it in items:       # o que a IA não confirmar não entra: a leitura local erra palavras
+        if not it["ignored"]:
+            it.update(ignored=True, reason="a IA não confirmou este texto")
     for a in answer["itens"]:
         if not 0 <= a["numero"] < len(items):
             continue
         it = items[a["numero"]]
-        if not any(it["_first"] <= f <= it["_last"] + 5 for f in frames):
-            continue                       # a IA não viu esse momento: fica a leitura local
         text = a["texto"].strip()
         if a["e_texto_do_video"] and text:
             it.update(text=text, ignored=False, reason="", _font=a["fonte"], _ia=True, _conf=100)
         else:
             it.update(ignored=True, reason="a IA viu que não é texto do vídeo")
-    for m in answer["faltando"][:30]:
+    for m in answer["faltando"][:150]:
         box = (max(0, round(m["x0"] * ia.SCALE)), max(0, round(m["y0"] * ia.SCALE)),
                min(W, round(m["x1"] * ia.SCALE)), min(H, round(m["y1"] * ia.SCALE)))
         text = m["texto"].strip()
         if not text or not 0 <= m["quadro"] < len(frames) or box[2] - box[0] < 20 or box[3] - box[1] < 18:
             continue
         if any(not i["ignored"] and iou(i["_rect"], box) > 0.3
-               and i["_first"] - STEP <= frames[m["quadro"]] <= i["_last"] + STEP for i in items):
+               and i["_first"] <= frames[m["quadro"]] <= i["_last"] for i in items):
             continue                       # já estava na lista
         track = follow(path, box, frames[m["quadro"]], total)
         info = extract_style(track) if track else None
@@ -569,7 +601,15 @@ def apply_ai(path, items, answer, total):
                 if hex_ok(value):
                     item[field] = value
         items.append(item)
-    return items
+    good = merge_duplicates([i for i in items if not i["ignored"]])
+    return good + [i for i in items if i["ignored"]]
+
+
+def drop_handles(items):
+    """@ de perfil e marca-d'água de outra pessoa não vão para o vídeo novo."""
+    for it in items:
+        if not it["ignored"] and HANDLE.search(it["text"]):
+            it.update(ignored=True, reason="é o @ ou a marca de outra pessoa")
 
 
 def similar_text(a, b):
@@ -585,7 +625,8 @@ def merge_duplicates(items):
         for o in out:
             if (it["_first"] - o["_last"] <= STEP * 3 and abs(it["cx"] - o["cx"]) < 40
                     and abs(it["cy"] - o["cy"]) < 30 and similar_text(it["text"], o["text"]) > 0.7):
-                if it["_conf"] > o["_conf"]:
+                # a leitura vista em mais quadros vale mais que a de um quadro durante a animação
+                if it["_n"] > 2 * o["_n"] or (it["_conf"] > o["_conf"] and 2 * it["_n"] >= o["_n"]):
                     first = o["_first"]
                     last = max(o["_last"], it["_last"])
                     o.update(it)
@@ -600,9 +641,16 @@ def merge_duplicates(items):
 
 def drop_ghosts(items):
     """Remove leituras de um quadro só feitas enquanto outro texto ainda surgia."""
+    def smear(it, o):      # um quadro só, logo antes do texto firme: é ele ainda animando
+        a, b = it["_rect"], o["_rect"]
+        inter = max(0, min(a[2], b[2]) - max(a[0], b[0])) * max(0, min(a[3], b[3]) - max(a[1], b[1]))
+        small = min((a[2] - a[0]) * (a[3] - a[1]), (b[2] - b[0]) * (b[3] - b[1]))
+        return (it["_n"] == 1 and o["_n"] >= 6 and 0 < o["_first"] - it["_first"] <= STEP * 3
+                and inter > 0.6 * small)
+
     out = []
     for it in items:
-        ghost = it["_n"] <= 2 and any(
+        ghost = any(o is not it and smear(it, o) for o in items) or it["_n"] <= 2 and any(
             o is not it and o["_n"] > it["_n"] + 2 and iou(it["_rect"], o["_rect"]) > 0.45
             and it["_first"] >= o["_first"] - STEP * 3 and it["_first"] <= o["_last"] + STEP
             for o in items)
@@ -663,6 +711,29 @@ def remove_figures_from_texts(items, figures):
             it["text"] = re.sub(r"^[^0-9A-Za-zÀ-ÿ(\"'#@$]{1,3}\s+|\s+[^0-9A-Za-zÀ-ÿ)!?.\"'%…:$]{1,3}$", "", it["text"])
 
 
+def same_place(a, b):
+    return (abs(a["cy"] - b["cy"]) < 0.6 * min(a["_h"], b["_h"])
+            and abs(a["cx"] - b["cx"]) < (a["_w"] + b["_w"]) / 3)
+
+
+def bound_replaced(items):
+    """Um texto que entra no lugar de outro: nenhum dos dois passa do momento da troca."""
+    for a in items:
+        for b in items:
+            if 0 < b["_first"] - a["_last"] <= STEP * 2 and same_place(a, b) and similar_text(a["text"], b["text"]) < 0.6:
+                a["_hi"] = min(a["_hi"], b["_first"] - 1)
+                b["_lo"] = max(b["_lo"], a["_last"] + 1)
+
+
+def no_overlap(items):
+    """Dois textos não ocupam o mesmo lugar ao mesmo tempo: o primeiro sai quando o outro entra."""
+    shown = sorted((i for i in items if not i["ignored"]), key=lambda i: i["start"])
+    for n, a in enumerate(shown):
+        for b in shown[n + 1:]:
+            if a["start"] < b["start"] < a["end"] and same_place(a, b):
+                a["end"] = b["start"]
+
+
 def unify_blocks(items):
     """Linhas do mesmo bloco usam a mesma fonte, tamanho e tempos."""
     blocks = []
@@ -670,7 +741,7 @@ def unify_blocks(items):
         for b in blocks:
             p = b[-1]
             if (abs(p["start"] - it["start"]) < 0.3 and abs(p["end"] - it["end"]) < 0.35
-                    and 0 < it["cy"] - p["cy"] < 2.0 * max(p["_h"], it["_h"])
+                    and 0.6 * min(p["_h"], it["_h"]) < it["cy"] - p["cy"] < 2.0 * max(p["_h"], it["_h"])
                     and 0.75 < it["_h"] / p["_h"] < 1.33):
                 b.append(it)
                 break
@@ -736,10 +807,11 @@ def analyze(path, progress=lambda pct, msg: None) -> dict:
     if ia.key():
         progress(72, "A IA está lendo os textos")
         try:
-            items = apply_ai(path, items, ia.review(path, items, total), total)
+            items = apply_ai(path, items, ia.review(path, items, total, [(t["first"], t["last"]) for t in tracks]), total)
             used_ai = True
         except ia.IAError as exc:
             notice = f"Usei a leitura simples porque {exc}."
+    drop_handles(items)
     for n, it in enumerate(items):
         progress(75 + 8 * n // max(1, len(items)), "Escolhendo as fontes")
         x0, y0, x1, y1 = it["_info"]["ink"]
@@ -748,7 +820,9 @@ def analyze(path, progress=lambda pct, msg: None) -> dict:
                          else match_font(plain, it["_info"]["mask"][y0:y1, x0:x1]))
         it["font"] = max(it["_scores"], key=it["_scores"].get) if it["_scores"] else fonts.DEFAULT_FONT
         it["size"] = size_for(plain, it["font"], it["_w"], it["_h"])
+    bound_replaced(items)
     refine(path, items, total, lambda i: progress(83 + 15 * i // total_est[0], "Acertando os tempos"))
+    no_overlap(items)
     unify_blocks(items)
     progress(98, "Procurando emojis")
     figures = stickers.find(path, items, Path(path).parent, total)

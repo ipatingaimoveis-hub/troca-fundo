@@ -61,3 +61,13 @@ A assinatura do aplicativo Claude não inclui esse uso. Quadros do modelo são e
 A chave fica só no servidor (`data/ia.key`). Sem chave, ou se a IA falhar, vale a leitura simples.
 Vídeos antigos: **Ajustar > Ler o modelo de novo**.
 
+## Só baixar o Reel (sem trocar o fundo)
+
+Na tela inicial, cole o link e toque em **Só baixar o vídeo**. Em qualquer projeto há também
+**Baixar o original**. Se o Instagram bloquear, o caminho é o SnapInsta, como na criação normal.
+
+## @ de outras pessoas
+
+Textos com @ ou marca-d'água de perfil não são copiados para o vídeo novo. Para mostrar o seu,
+use o campo **Seu @ do Instagram**.
+

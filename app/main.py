@@ -138,13 +138,16 @@ def list_projects():
 
 
 @app.post("/api/projetos")
-def new_project(url: str = Body("", embed=True)):
+def new_project(url: str = Body("", embed=True), so_baixar: bool = Body(False, embed=True)):
     url = url.strip()[:500]
     if url and not url.startswith("http"):
         url = "https://" + url
     if url and not download.valid_url(url):
         raise HTTPException(400, "Esse link não parece ser de um Reel do Instagram. Copie o link de novo.")
-    return public(store.create(url))
+    project = store.create(url)
+    if so_baixar:
+        project = store.update(project["id"], only_download=True)
+    return public(project)
 
 
 @app.get("/api/projetos/{pid}")
@@ -324,6 +327,9 @@ def apply_edits(project: dict, data: dict) -> dict:
             if f:
                 b.update(zoom=number(f.get("zoom"), 1, 3, 1), x=number(f.get("x"), 0, 1, .5),
                          y=number(f.get("y"), 0, 1, .5))
+    if data.get("only_download") is False and project.get("only_download"):
+        project["only_download"] = False      # agora quer trocar o fundo deste vídeo
+        project.update(status="novo", message="")
     if str(data.get("name", "")).strip():
         project["name"] = str(data["name"]).strip()[:80]
     if "caption" in data:

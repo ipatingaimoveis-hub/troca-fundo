@@ -62,7 +62,7 @@ def process(pid: str) -> None:
         except Exception as exc:
             log.warning("download falhou: %s", exc)
             store.update(pid, status="precisa_mp4", progress=0,
-                         message="Não consegui baixar o Reel. Baixe pelo SnapInsta e envie o MP4 aqui.")
+                         message="Não consegui baixar o Reel. Baixe pelo SnapInsta (ou pelo outro baixador) e envie o MP4 aqui.")
             return
         finally:
             shutil.rmtree(work, ignore_errors=True)

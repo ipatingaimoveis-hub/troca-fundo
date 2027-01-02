@@ -191,7 +191,10 @@ async function telaProjeto(id) {
     html += `<div class="card"><p class="muted">Copie o link, abra o SnapInsta, baixe o MP4 e envie aqui.</p>
       ${p.url ? `<button id="copiarLink">Copiar link do Reel</button>` : ""}
       <a class="btn" href="https://snapinsta.to/pt27" target="_blank" rel="noopener noreferrer">Abrir SnapInsta</a>
-      <label class="btn primary">Enviar MP4 baixado<input data-up="modelo" type="file" accept="video/mp4,video/*"></label></div>`;
+      <a class="btn" href="https://sssinstagram.com/pt" target="_blank" rel="noopener noreferrer">Abrir outro baixador (reserva)</a>
+      <label class="btn primary">Enviar MP4 baixado<input data-up="modelo" type="file" accept="video/mp4,video/*"></label>
+      ${p.url ? `<button data-criar>Tentar baixar de novo</button>` : ""}
+      <p class="muted">Nesses sites, nunca coloque senha nem instale nada.</p></div>`;
   }
   if (!ocupado && p.analysis?.aviso) html += `<div class="card"><b>${esc(p.analysis.aviso)}</b>
       <p class="muted">Depois de resolver, toque em Ajustar e em "Ler o modelo de novo".</p></div>`;
@@ -214,7 +217,7 @@ async function telaProjeto(id) {
       <button id="salvarLegenda">Salvar legenda</button></div>`;
     if (p.has_model && p.status !== "baixado")
       html += `<a class="btn" href="${arq("modelo")}&baixar=1" download>Baixar o original (sem trocar o fundo)</a>`;
-    if (!["pronto", "baixado"].includes(p.status)) {
+    if (!["pronto", "baixado"].includes(p.status) && !p.only_download) {
       html += `<div class="card">${blocoFundos(p)}<button class="primary" data-criar>${p.status === "erro" ? "Tentar de novo" : "Criar vídeo"}</button></div>`;
     }
     html += `<p class="muted" id="envio"></p><div class="row">
